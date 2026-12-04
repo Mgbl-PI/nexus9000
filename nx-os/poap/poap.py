@@ -399,6 +399,12 @@ def byte2str(byte_str):
         pass
     return byte_str
 
+def bootflash_uri(path):
+    """
+    Converts a /bootflash file path to the bootflash: form used in CLI commands.
+    """
+    return path.replace("/bootflash", "bootflash:", 1)
+
 def rollback_rpm_license_certificates():
     '''Rolling back installed rpms,licenses and certificates during abort'''
     try:
@@ -964,7 +970,7 @@ def split_config_file():
     if single_image == True:
         single_image_path = os.path.join(options["destination_path"],
                                          options["destination_system_image"])
-        single_image_path = single_image_path.replace("/bootflash", "bootflash:", 1)
+        single_image_path = bootflash_uri(single_image_path)
         if empty_first_file == 0:
             cmd = "boot nxos %s" % single_image_path
             poap_log("writing boot command: %s to first config file" % cmd)
@@ -1120,7 +1126,7 @@ def do_copy(source="", dest="", login_timeout=10, dest_tmp="", compact=False, do
         user = options["username"]
         password = options["password"]
         dest_tmp = os.path.join(options["destination_path"], dest_tmp)
-        copy_tmp = dest_tmp.replace("/bootflash", "bootflash:", 1)
+        copy_tmp = bootflash_uri(dest_tmp)
         vrf = options["vrf"]
         poap_log("Transfering using %s from %s to %s hostname %s vrf %s" % (
                  protocol, source, copy_tmp, host, vrf))
@@ -1144,27 +1150,14 @@ def do_copy(source="", dest="", login_timeout=10, dest_tmp="", compact=False, do
         else:
             # Add the destination path
             copy_cmd = "terminal dont-ask ; terminal password %s ; " % password
+            copy_cmd += "copy %s://%s@%s%s %s" % (protocol, user, host, source, copy_tmp)
             if compact == True:
-                if global_use_kstack == True:
-                    copy_cmd += "copy %s://%s@%s%s %s compact vrf %s use-kstack" % (
-                        protocol, user, host, source, copy_tmp, vrf)
-                else:
-                    copy_cmd += "copy %s://%s@%s%s %s compact vrf %s" % (
-                        protocol, user, host, source, copy_tmp, vrf)
+                copy_cmd += " compact"
             elif (protocol == "https" and options["https_ignore_certificate"] == True):
-                if global_use_kstack == True:
-                    copy_cmd += "copy %s://%s@%s%s %s ignore-certificate vrf %s use-kstack" % (
-                        protocol, user, host, source, copy_tmp, vrf)
-                else:
-                    copy_cmd += "copy %s://%s@%s%s %s ignore-certificate vrf %s" % (
-                        protocol, user, host, source, copy_tmp, vrf)              
-            else:
-                if global_use_kstack == True:
-                    copy_cmd += "copy %s://%s@%s%s %s vrf %s use-kstack" % (
-                        protocol, user, host, source, copy_tmp, vrf)
-                else:
-                    copy_cmd += "copy %s://%s@%s%s %s vrf %s" % (
-                        protocol, user, host, source, copy_tmp, vrf)
+                copy_cmd += " ignore-certificate"
+            copy_cmd += " vrf %s" % vrf
+            if global_use_kstack == True:
+                copy_cmd += " use-kstack"
             poap_log("Command is : %s" % copy_cmd)
             try:
                 cli(copy_cmd)
@@ -1518,31 +1511,11 @@ def copy_kickstart():
         os.path.join(options["destination_path"], org_file)))
 
 
-def install_images_7_x():
+def copy_running_to_startup():
     """
-    Invoked when trying to install a 7.x or higher image. Boot variables are
-    set appropriately and the startup config is updated.
+    Saves the running config to the startup config. Retries every 30 seconds
+    and exits if it has not succeeded within 10 minutes.
     """
-    poap_log("Checking if bios upgrade is needed")
-    if global_upgrade_bios and is_bios_upgrade_needed():
-        poap_log("Installing new BIOS (will take up to 5 minutes. Don't abort)")
-        install_bios()
-
-    history.event("installation", "started",
-                  path=options["destination_system_image"])
-    poap_log("Installing NXOS image")
-
-    system_image_path = os.path.join(options["destination_path"],
-                                     options["destination_system_image"])
-    system_image_path = system_image_path.replace("/bootflash", "bootflash:", 1)
-
-    try:
-        poap_log("config terminal ; boot nxos %s" % system_image_path)
-        cli("config terminal ; boot nxos %s" % system_image_path)
-    except Exception as e:
-        poap_log("Failed to set NXOS boot variable to %s" % system_image_path)
-        abort(str(e))
-
     command_successful = False
     timeout = 10  # minutes
     first_time = time.time()
@@ -1560,6 +1533,34 @@ def install_images_7_x():
                 exit(-1)
             poap_log("WARNING: retry in 30 seconds")
             time.sleep(retry_delay)
+
+
+def install_images_7_x():
+    """
+    Invoked when trying to install a 7.x or higher image. Boot variables are
+    set appropriately and the startup config is updated.
+    """
+    poap_log("Checking if bios upgrade is needed")
+    if global_upgrade_bios and is_bios_upgrade_needed():
+        poap_log("Installing new BIOS (will take up to 5 minutes. Don't abort)")
+        install_bios()
+
+    history.event("installation", "started",
+                  path=options["destination_system_image"])
+    poap_log("Installing NXOS image")
+
+    system_image_path = os.path.join(options["destination_path"],
+                                     options["destination_system_image"])
+    system_image_path = bootflash_uri(system_image_path)
+
+    try:
+        poap_log("config terminal ; boot nxos %s" % system_image_path)
+        cli("config terminal ; boot nxos %s" % system_image_path)
+    except Exception as e:
+        poap_log("Failed to set NXOS boot variable to %s" % system_image_path)
+        abort(str(e))
+
+    copy_running_to_startup()
 
     history.event("installation", "succeeded",
                   path=options["destination_system_image"])
@@ -1580,7 +1581,7 @@ def install_nxos_issu():
         else: 
             system_image_path = os.path.join(options["destination_path"],options["target_system_image"])
 
-        system_image_path = system_image_path.replace("/bootflash", "bootflash:", 1)
+        system_image_path = bootflash_uri(system_image_path)
     else:
         system_image_path = os.path.join("bootflash:",get_currently_booted_image_filename())
 
@@ -1607,11 +1608,11 @@ def install_images():
     """
     kickstart_path = os.path.join(options["destination_path"],
                                   options["destination_kickstart_image"])
-    kickstart_path = kickstart_path.replace("/bootflash", "bootflash:", 1)
+    kickstart_path = bootflash_uri(kickstart_path)
 
     system_path = os.path.join(options["destination_path"],
                                options["destination_system_image"])
-    system_path = system_path.replace("/bootflash", "bootflash:", 1)
+    system_path = bootflash_uri(system_path)
 
     history.event("installation", "started",
                   path=options["destination_system_image"])
@@ -1620,23 +1621,7 @@ def install_images():
     cli("config terminal ; boot kickstart %s" % kickstart_path)
     cli("config terminal ; boot system %s" % system_path)
 
-    command_successful = False
-    timeout = 10  # minutes
-    first_time = time.time()
-    endtime = first_time + timeout * 60  # sec per min
-    retry_delay = 30  # seconds
-    while not command_successful:
-        new_time = time.time()
-        try:
-            cli("copy running-config startup-config")
-            command_successful = True
-        except SyntaxError:
-            poap_log("WARNING: copy run to start failed")
-            if new_time > endtime:
-                poap_log("ERROR: time out waiting for  \"copy run start\" to complete successfully")
-                exit(-1)
-            poap_log("WARNING: retry in 30 seconds")
-            time.sleep(retry_delay)
+    copy_running_to_startup()
 
     history.event("installation", "succeeded",
                   path=options["destination_system_image"])
@@ -1662,7 +1647,7 @@ def install_issu():
     if global_copy_image:
         system_image_path = os.path.join(options["destination_path"],
                                         options["destination_system_image"])
-        system_image_path = system_image_path.replace("/bootflash", "bootflash:", 1)
+        system_image_path = bootflash_uri(system_image_path)
     else:
         system_image_path = os.path.join("bootflash:",get_currently_booted_image_filename())
  
@@ -2264,7 +2249,7 @@ def install_bios():
     """
     single_image_path = os.path.join(options["destination_path"],
                                      options["destination_system_image"])
-    single_image_path = single_image_path.replace("/bootflash", "bootflash:", 1)
+    single_image_path = bootflash_uri(single_image_path)
 
     bios_upgrade_cmd = "config terminal ; terminal dont-ask"
     bios_upgrade_cmd += " ; install all nxos %s bios" % single_image_path
