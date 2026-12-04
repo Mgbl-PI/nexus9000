@@ -217,6 +217,44 @@ When `POAP_PHASE=USB`:
 
 ---
 
+## POAP history reporting
+
+Starting with NX-OS 10.7(2), the script reports its progress to POAP history using the `poap_report` module included in the image. On earlier releases, the module is not available and the script runs without reporting.
+
+Reporting does not affect provisioning. If a reporting call fails, the script continues normally.
+
+### What is reported
+
+- The options `hostname`, `transfer_protocol`, `mode`, `bundle_name`, and the system and kickstart image names. The `username` and `password` options are never reported.
+- The result of each provisioning stage, such as configuration download, image download, and installation.
+
+### Viewing history
+
+- `show system poap history summary [last | all]`
+- `show system poap history detail [last | all]`
+- `clear system poap history`
+
+The switch keeps up to five POAP runs. History is retained across reloads.
+
+### Reporting from custom code
+
+To report the result of a step you add or change, call `history.event()` with a stage, an outcome, and optionally a file path:
+
+```python
+if not config_is_valid(config_file):
+    history.event("configuration_validation", "failed", path=config_file)
+    abort("Configuration validation failed")
+```
+
+- Stages: `setup`, `options_validation`, `mode_selection`, `bundle`, `configuration_download`, `configuration_validation`, `yaml`, `system_image_download`, `system_image_validation`, `kickstart_download`, `kickstart_validation`, `installation`, `post_processing`, `cleanup`.
+- Outcomes: `started`, `succeeded`, `failed`, `skipped`, `reused`, `fallback`.
+- Other stage or outcome names are ignored.
+- Paths cannot contain spaces or the characters `& < > " @ ?`. A path that does is not reported.
+- Free-form messages are not supported. Use `poap_log()` for messages.
+- If you change the value of a reported option, call `history.set_options(options)` again.
+
+---
+
 ## Updating script integrity hash
 
 The script header contains an internal MD5 comment (`#md5sum="..."`).
@@ -239,6 +277,7 @@ f=poap_nexus_script.py ; cat $f | sed '/^#md5sum/d' > $f.md5 ; sed -i \
 4. Decide whether to keep MD5 verification enabled.
 5. (Optional) Enable `install_path` and create per-device YAML recipes.
 6. (Optional) Customize `download_scripts_and_agents()` for user agents/scripts.
+7. If you add or move provisioning steps, keep the `history` calls with the operations they report, and keep `history.failed()` as the first call in `abort()`.
 
 ---
 
