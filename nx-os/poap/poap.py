@@ -1,5 +1,5 @@
 #!/bin/env python3
-#md5sum="2694c9836e7bf64645222cc654c7ac49"
+#md5sum="bf51fb838782940238deec33574d638a"
 """
 If any changes are made to this script, please run the below command
 in bash shell to update the above md5sum. This is used for integrity check.
@@ -9,7 +9,6 @@ f=poap_nexus_script.py ; cat $f | sed '/^#md5sum/d' > $f.md5 ; sed -i \
 
 import glob
 import os
-import pkgutil
 import re
 import shutil
 import signal
@@ -419,8 +418,8 @@ def rollback_rpm_license_certificates():
         if file.endswith(".rpm"):
             group_string = "/usr/bin/rpm -qp --qf %{GROUP} /bootflash/poap_files/" + file
             rpm_string = "/usr/bin/rpm -qp --queryformat %{NXOSRPMTYPE} /bootflash/poap_files/" + file
-            rpmgrp = subprocess.check_output(group_string, shell=True)
-            rpmtype = subprocess.check_output(rpm_string, shell=True)
+            rpmgrp = sp.check_output(group_string, shell=True)
+            rpmtype = sp.check_output(rpm_string, shell=True)
             rpmgrp = byte2str(rpmgrp)
             rpmtype = byte2str(rpmtype)
             if (len(rpmgrp) != 0 and 'Patch-RPM' in rpmgrp):
@@ -460,7 +459,7 @@ def rollback_rpm_license_certificates():
                         os.system("sudo /usr/bin/python /usr/share/createrepo/genpkgmetadata.py --update /bootflash/.rpmstore/thirdparty/")
                         os.system("sudo /usr/bin/python /usr/share/createrepo/genpkgmetadata.py --update /bootflash_sup-remote/.rpmstore/thirdparty/")
             poap_log("Removal of RPM names from nxos_rpms_persisted list")
-            rpm_name = subprocess.check_output("/usr/bin/rpm -qp --qf %%{NAME} /bootflash/poap_files/%s" %file, shell=True)
+            rpm_name = sp.check_output("/usr/bin/rpm -qp --qf %%{NAME} /bootflash/poap_files/%s" %file, shell=True)
             rpm_name = byte2str(rpm_name)
             rpm_persisted_removal_string = "sed -i '/^{0}$/d' /bootflash/.rpmstore/nxos_rpms_persisted" .format(rpm_name)
             standby_persisted_removal_string = "sed -i '/^{0}$/d' /bootflash_sup-remote/.rpmstore/nxos_rpms_persisted" .format(rpm_name)
@@ -1659,11 +1658,7 @@ def install_issu():
         file.write(output)
         file.close()
     except Exception as e:
-        s = os.statvfs("/bootflash/")
-        freespace = (s.f_bavail * s.f_frsize)
-        total_size = (s.f_blocks * s.f_frsize)
-        percent_free = (float(freespace) / float(total_size)) * 100
-        poap_log("%0.2f%% bootflash free" % percent_free)
+        log_bootflash_free_percent()
         abort("Image install failed: %s" % str(e))
         
 def parse_poap_yaml():
@@ -1803,7 +1798,7 @@ def copy_poap_files():
         for rpm in dictionary["RPM"]:
             rpm = rpm.strip()
             name_str = "rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm' /bootflash/poap_files/"+ rpm.split('/')[-1]
-            orig_name = subprocess.check_output(name_str, shell=True)
+            orig_name = sp.check_output(name_str, shell=True)
             orig_name = byte2str(orig_name)
             if (orig_name != rpm.split('/')[-1]):
                 poap_log ("ERROR : RPM file %s does not match RPM package naming convention. Expected name: %s" %(rpm.split('/')[-1],orig_name))
@@ -1883,8 +1878,8 @@ def install_rpm():
             os.system('echo "' + file + '" >> /bootflash/poap_files/success_install_list')
             group_string = "/usr/bin/rpm -qp --qf %{GROUP} /bootflash/poap_files/" + file
             rpm_string = "/usr/bin/rpm -qp --queryformat %{NXOSRPMTYPE} /bootflash/poap_files/" + file
-            rpmgrp = subprocess.check_output(group_string, shell=True)
-            rpmtype = subprocess.check_output(rpm_string, shell=True)
+            rpmgrp = sp.check_output(group_string, shell=True)
+            rpmtype = sp.check_output(rpm_string, shell=True)
             if (len(rpmgrp) != 0 and 'Patch-RPM' in str(rpmgrp)):
                 patch_rpm_name = file.replace(".rpm", "")
                 if(not check_if_rpm_in_file("/bootflash/.rpmstore/patching/patchrepo/meta/patching_meta.inf", patch_rpm_name)):
@@ -1920,7 +1915,7 @@ def install_rpm():
                     else:
                         os.system("sudo /usr/bin/python /usr/share/createrepo/genpkgmetadata.py /bootflash/.rpmstore/thirdparty/")
                         os.system("sudo /usr/bin/python /usr/share/createrepo/genpkgmetadata.py /bootflash_sup-remote/.rpmstore/thirdparty/")
-                rpm_name = subprocess.check_output("/usr/bin/rpm -qp --qf %%{NAME} /bootflash/poap_files/%s" %file, shell=True)
+                rpm_name = sp.check_output("/usr/bin/rpm -qp --qf %%{NAME} /bootflash/poap_files/%s" %file, shell=True)
                 rpm_name = byte2str(rpm_name)
                 if not check_if_rpm_in_file("/bootflash/.rpmstore/nxos_rpms_persisted", rpm_name):
                     rpm_append_str = "/usr/bin/rpm -qp --qf %{NAME} /bootflash/poap_files/" + file + " >> /bootflash/.rpmstore/nxos_rpms_persisted"
@@ -2006,6 +2001,17 @@ def verify_freespace():
 
     if int(options["required_space"]) > freespace:
         abort("*** Not enough bootflash space to continue POAP ***")
+
+
+def log_bootflash_free_percent():
+    """
+    Logs the percentage of bootflash that is free, to help diagnose a failed install.
+    """
+    s = os.statvfs("/bootflash/")
+    freespace = (s.f_bavail * s.f_frsize)
+    total_size = (s.f_blocks * s.f_frsize)
+    percent_free = (float(freespace) / float(total_size)) * 100
+    poap_log("%0.2f%% bootflash free" % percent_free)
 
 
 def set_cfg_file_serial(bundle=0):
@@ -2256,11 +2262,7 @@ def install_bios():
     try:
         cli(bios_upgrade_cmd)
     except Exception as e:
-        s = os.statvfs("/bootflash/")
-        freespace = (s.f_bavail * s.f_frsize)
-        total_size = (s.f_blocks * s.f_frsize)
-        percent_free = (float(freespace) / float(total_size)) * 100
-        poap_log("%0.2f%% bootflash free" % percent_free)
+        log_bootflash_free_percent()
         abort("Bios install failed: %s" % str(e))
 
     poap_log("Bios successfully upgraded to version %s" % get_bios_version())
